@@ -68,8 +68,8 @@ export function saveDirectory(settings) {
     return GLib.build_filenamev([pictures, 'Screenshots']);
 }
 
-// Writes input into a new, uniquely named screenshot in dir and returns its GFile.
-export async function writeUnique(dir, input, flags, cancellable, active) {
+// The writer supplies the contents. We own the new file and close its stream.
+export async function writeUnique(dir, write, flags, cancellable, active) {
     await makeDirectories(dir, cancellable, active);
     const date = new Date();
     const collisions = new Set();
@@ -91,8 +91,7 @@ export async function writeUnique(dir, input, flags, cancellable, active) {
         }
         try {
             checkActive(active);
-            await asyncCall(stream, 'splice_async', 'splice_finish',
-                [input, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE, GLib.PRIORITY_DEFAULT, cancellable]);
+            await write(stream);
             await closeStream(stream);
             checkActive(active);
             return file;
@@ -110,10 +109,24 @@ export async function writeUnique(dir, input, flags, cancellable, active) {
     }
 }
 
+async function writePng(stream, bytes, cancellable) {
+    // GIO retains the GBytes until completion. A raw write_all_async buffer
+    // can be freed by GJS while the write is still pending.
+    const size = bytes.get_size();
+    let offset = 0;
+    while (offset < size) {
+        const remaining = offset === 0 ? bytes : bytes.new_from_bytes(offset, size - offset);
+        const written = await asyncCall(stream, 'write_bytes_async', 'write_bytes_finish',
+            [remaining, GLib.PRIORITY_DEFAULT, cancellable]);
+        if (written === 0)
+            throw new Error('Screenshot write made no progress');
+        offset += written;
+    }
+}
+
 export async function saveCapture(bytes, directory, cancellable, active) {
-    // Not write_all_async: GJS frees the copied buffer before the write
-    // runs, saving freed memory. The input stream keeps the GBytes alive.
     const file = await writeUnique(Gio.File.new_for_path(directory),
-        Gio.MemoryInputStream.new_from_bytes(bytes), Gio.FileCreateFlags.PRIVATE, cancellable, active);
+        stream => writePng(stream, bytes, cancellable),
+        Gio.FileCreateFlags.PRIVATE, cancellable, active);
     return file.get_path();
 }

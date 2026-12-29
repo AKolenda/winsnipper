@@ -162,7 +162,10 @@ export class Uploader {
         let output;
         try {
             if (!entry.remote) {
-                const file = await writeUnique(Gio.File.new_for_uri(entry.directory), input,
+                const file = await writeUnique(Gio.File.new_for_uri(entry.directory),
+                    stream => asyncCall(stream, 'splice_async', 'splice_finish',
+                        [input, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE,
+                            GLib.PRIORITY_DEFAULT, this._cancellable]),
                     Gio.FileCreateFlags.NONE, this._cancellable, this._active);
                 entry.remote = file.get_uri();
                 return;
