@@ -371,8 +371,6 @@ class EditorWindow(Gtk.ApplicationWindow):
                 self.cache.append(before, self.document.state, stroke)
         elif self._drag_tool == "eraser":
             changed = self.document.erase_indices(self._removed)
-            if changed:
-                self.cache.invalidate()
         elif self._drag_tool == "redact":
             stroke = self._redaction()
             if stroke is not None:
