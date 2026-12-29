@@ -10,6 +10,9 @@ const SHELL_PATH = '/io/github/winsnipper/Shell';
 const EDITOR_NAME = 'io.github.winsnipper.Editor';
 const EDITOR_PATH = '/io/github/winsnipper/Editor';
 const MAX_IMAGE_BYTES = 256 * 1024 * 1024;
+const MAX_SINGLE_READ_BYTES = 8 * 1024 * 1024;
+const CHUNK_BYTES = 1024 * 1024;
+const PNG_SIGNATURE = new GLib.Bytes(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
 const INTERFACE = `<node><interface name="io.github.winsnipper.Shell">
     <method name="SetClipboardImage"><arg type="s" name="path" direction="in"/></method>
     <method name="Snip"/>
@@ -32,32 +35,48 @@ async function readClipboardImage(path, cancellable, active) {
         const openedInfo = await asyncCall(stream, 'query_info_async', 'query_info_finish',
             ['standard::type,standard::size', GLib.PRIORITY_DEFAULT, cancellable]);
         checkActive(active);
-        if (openedInfo.get_file_type() !== Gio.FileType.REGULAR || openedInfo.get_size() >= MAX_IMAGE_BYTES)
+        const size = openedInfo.get_size();
+        if (openedInfo.get_file_type() !== Gio.FileType.REGULAR || size >= MAX_IMAGE_BYTES)
             throw new Error('The opened PNG is not an acceptable regular file');
+
+        // Size is only a hint. Defer copying a small file until we know it has more data.
+        const signatureLength = PNG_SIGNATURE.get_size();
+        const trySingleRead = size <= MAX_SINGLE_READ_BYTES;
+        const firstCount = trySingleRead ? Math.max(size, signatureLength) : CHUNK_BYTES;
+        let first = null;
         const output = Gio.MemoryOutputStream.new_resizable();
         let total = 0;
         try {
             for (;;) {
+                const isFirst = total === 0;
                 const bytes = await asyncCall(stream, 'read_bytes_async', 'read_bytes_finish',
-                    [1024 * 1024, GLib.PRIORITY_DEFAULT, cancellable]);
+                    [isFirst ? firstCount : CHUNK_BYTES, GLib.PRIORITY_DEFAULT, cancellable]);
                 checkActive(active);
                 if (!bytes.get_size())
                     break;
-                if (!total) {
-                    const data = bytes.get_data();
-                    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
-                    if (!signature.every((value, index) => data[index] === value))
-                        throw new Error('File does not have a PNG signature');
-                }
                 total += bytes.get_size();
                 if (total >= MAX_IMAGE_BYTES)
                     throw new Error('PNG grew beyond the 256 MiB limit');
-                // In-memory writes only; each async read yields to the compositor.
-                // Avoid retaining 256 MiB of JS chunks and copying them again.
+                if (isFirst) {
+                    if (total < signatureLength ||
+                        !bytes.new_from_bytes(0, signatureLength).equal(PNG_SIGNATURE))
+                        throw new Error('File does not have a PNG signature');
+                    if (trySingleRead) {
+                        first = bytes;
+                        continue;
+                    }
+                }
+                // A short read or growth needs the buffered prefix too.
+                if (first) {
+                    output.write_bytes(first, null);
+                    first = null;
+                }
                 output.write_bytes(bytes, null);
             }
             if (!total)
                 throw new Error('PNG is empty');
+            if (first)
+                return first;
             output.close(null);
             return output.steal_as_bytes();
         } finally {
