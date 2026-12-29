@@ -421,12 +421,20 @@ def hit_stroke(stroke, start, end=None, radius=6.0, crop=None, flattened=None, b
     bounds = stroke_bounds(stroke, points) if bounds is None else bounds
     if not swept_intersects(bounds, start, end, radius):
         return False
+    left = min(start[0], end[0]) - reach
+    right = max(start[0], end[0]) + reach
+    top = min(start[1], end[1]) - reach
+    bottom = max(start[1], end[1]) + reach
     expanded = None
     if crop is not None:
         visible_radius = stroke.width / 2 + 0.5
         expanded = Rect(crop.x - visible_radius, crop.y - visible_radius,
                         crop.width + visible_radius * 2, crop.height + visible_radius * 2)
     for a, b in zip(points, points[1:] or points):
+        # Both endpoints must be strictly beyond the same edge to rule out a hit.
+        if ((a[0] < left and b[0] < left) or (a[0] > right and b[0] > right)
+                or (a[1] < top and b[1] < top) or (a[1] > bottom and b[1] > bottom)):
+            continue
         if expanded is not None:
             clipped = _clip_segment(a, b, expanded)
             if clipped is None:
