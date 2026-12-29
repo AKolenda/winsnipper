@@ -222,7 +222,9 @@ export class Uploader {
             this._entries.set(path, entry);
         // Snips left over from the last session: say so once they are copied.
         this._offline ||= [...this._entries.values()].some(entry => entry.dirty);
-        this._changed();
+        // New snips may already have been saved without the restored entries.
+        if (this._offline || current.size > 0)
+            this._changed();
     }
 
     // Coalesced: at most one write in flight, plus one more with the newest state.
