@@ -198,6 +198,8 @@ class EditorWindow(Gtk.ApplicationWindow):
         self._fit_to_size()
 
     def _viewport_changed(self, *_args):
+        if self.document is None:
+            return
         size = (self.scroller.get_hadjustment().get_page_size(),
                 self.scroller.get_vadjustment().get_page_size())
         if size != self._viewport_size and min(size) > 1:
@@ -490,6 +492,8 @@ class EditorWindow(Gtk.ApplicationWindow):
         self._paint_swatch(context, color)
 
     def _choose_color(self, color):
+        if self._closing:
+            return
         if self.tool in self.colors:
             self.colors[self.tool] = color
         self.color_preview.queue_draw()
@@ -593,6 +597,9 @@ class EditorWindow(Gtk.ApplicationWindow):
             dialog.show()
 
     def _export_to(self, file):
+        # A native Save As dialog can respond after close has started.
+        if self._closing:
+            return
         path = file.get_path()
         if path is None:
             show_error(self, "Could not save screenshot", "Please choose a local folder.")
@@ -627,7 +634,8 @@ class EditorWindow(Gtk.ApplicationWindow):
                 try:
                     source.launch_finish(result)
                 except GLib.Error as error:
-                    show_error(self, "Could not open folder", error)
+                    if not self._closing:
+                        show_error(self, "Could not open folder", error)
             launcher.launch(self, None, launched)
         else:
             try:
@@ -664,6 +672,15 @@ class EditorWindow(Gtk.ApplicationWindow):
                 self._update_actions()
             else:
                 self.saver.shutdown()
+                self._cancel_resize()
                 self.destroy()
+                # GTK callbacks can keep the window wrapper alive after destroy.
+                # Drop the image, rendered copies, save source and edit history.
+                self.area.texture = None
+                self.cache = None
+                self.saver = None
+                self.document = None
+                self.base = None
+                self._stroke_geometry.clear()
             application.release()
         self.saver.flush(flushed)
