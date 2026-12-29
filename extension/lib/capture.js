@@ -109,7 +109,7 @@ export async function writeUnique(dir, write, flags, cancellable, active) {
     }
 }
 
-async function writePng(stream, bytes, cancellable) {
+export async function writePng(stream, bytes, cancellable) {
     // GIO retains the GBytes until completion. A raw write_all_async buffer
     // can be freed by GJS while the write is still pending.
     const size = bytes.get_size();
