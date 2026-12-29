@@ -3,7 +3,7 @@ import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {writeUnique} from './capture.js';
+import {writePng, writeUnique} from './capture.js';
 import {asyncCall, checkActive, closeStream, makeDirectories} from './io.js';
 import {warn} from './log.js';
 
@@ -12,6 +12,18 @@ import {warn} from './log.js';
 const MAX_TRACKED = 100;
 const FIRST_RETRY_SECONDS = 30;
 const MAX_RETRY_SECONDS = 600;
+const UPLOAD_CHUNK_SIZE = 1024 * 1024;
+
+// Small splice writes can each cost a round trip on network shares.
+async function copyPng(input, output, cancellable) {
+    for (;;) {
+        const bytes = await asyncCall(input, 'read_bytes_async', 'read_bytes_finish',
+            [UPLOAD_CHUNK_SIZE, GLib.PRIORITY_DEFAULT, cancellable]);
+        if (bytes.get_size() === 0)
+            return;
+        await writePng(output, bytes, cancellable);
+    }
+}
 
 function mountOperation() {
     // gvfs tries the keyring first; this only answers when nothing is saved.
@@ -163,9 +175,7 @@ export class Uploader {
         try {
             if (!entry.remote) {
                 const file = await writeUnique(Gio.File.new_for_uri(entry.directory),
-                    stream => asyncCall(stream, 'splice_async', 'splice_finish',
-                        [input, Gio.OutputStreamSpliceFlags.CLOSE_SOURCE,
-                            GLib.PRIORITY_DEFAULT, this._cancellable]),
+                    stream => copyPng(input, stream, this._cancellable),
                     Gio.FileCreateFlags.NONE, this._cancellable, this._active);
                 entry.remote = file.get_uri();
                 return;
