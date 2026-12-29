@@ -44,6 +44,7 @@ export class Uploader {
         this._retryId = 0;
         this._retrySeconds = FIRST_RETRY_SECONDS;
         this._offline = false;
+        this._saveRequested = false;
         this._saving = false;
         this._saveAgain = false;
         this._monitor = Gio.NetworkMonitor.get_default();
@@ -222,13 +223,14 @@ export class Uploader {
             this._entries.set(path, entry);
         // Snips left over from the last session: say so once they are copied.
         this._offline ||= [...this._entries.values()].some(entry => entry.dirty);
-        // New snips may already have been saved without the restored entries.
-        if (this._offline || current.size > 0)
+        // A save during load can overwrite the snapshot even if the new snips are gone.
+        if (this._offline || this._saveRequested)
             this._changed();
     }
 
     // Coalesced: at most one write in flight, plus one more with the newest state.
     async _save() {
+        this._saveRequested = true;
         if (this._saving) {
             this._saveAgain = true;
             return;
