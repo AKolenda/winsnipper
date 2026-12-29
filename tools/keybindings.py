@@ -79,8 +79,14 @@ def scan(settings):
     for schema in SCHEMAS:
         if schema not in available:
             continue
-        for key in settings.run('list-keys', schema).splitlines():
-            original = settings.run('get', schema, key)
+        # Only LF separates rows. GVariant strings can contain Unicode line separators.
+        for row in settings.run('list-recursively', schema).split('\n'):
+            fields = row.split(maxsplit=2)
+            if len(fields) != 3:
+                raise ValueError(f'Malformed gsettings output for {schema}')
+            owner, key, original = fields
+            if owner != schema:  # list-recursively also reports child schemas.
+                continue
             value = parse_variant(original)
             if schema == MEDIA_SCHEMA and key == 'custom-keybindings' and isinstance(value, list):
                 custom_paths = value
